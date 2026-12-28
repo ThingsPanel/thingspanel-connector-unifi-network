@@ -1,0 +1,6 @@
+# ThingsPanel unifi-network
+
+Read-only independent connector, SDK v1.1.0, v1.0.0 candidate. Configure an authorized dedicated device network and access point, discover devices/properties, bind one device, verify telemetry, then unbind. Runtime identifiers: unifi-network, port 9001, /health. Tenant vouchers hold endpoint and optional/required API key; never put keys in Git. Operator sets DEVICE_ALLOWED_CIDRS to exact authorized destination /32 or /128; deny universal routes, redirects, userinfo, metadata/link-local, and cross-origin WoT forms. Restrict deployment ingress to platform; isolated per-tenant network/instance required. No device commands. No scan.
+
+Build: go test -race ./...; go vet ./...; GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build . and repeat arm64. Dockerfile provided; image ID placeholder must be replaced with actual generated image and signed catalog by maintainer. Real target CE 1.4.10/firmware/hardware and signing remain unverified.
+Official Network application local /proxy/network/integration/v1/sites and sites/{id}/devices list using authorized X-API-Key, TLS standard trusted certificates. Source https://developer.ui.com/network/v10.6.109/getadopteddeviceoverviewpage . Only adopted device inventory/status (not traffic statistics, client identities or controller actions).

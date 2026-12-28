@@ -1,0 +1,6 @@
+ok  	github.com/ThingsPanel/thingspanel-connector-unifi-network	(cached)
+ok  	github.com/ThingsPanel/thingspanel-connector-unifi-network	1.350s
+error obtaining VCS status: exit status 128
+	Use -buildvcs=false to disable VCS stamping.
+error obtaining VCS status: exit status 128
+	Use -buildvcs=false to disable VCS stamping.

@@ -1,0 +1,11 @@
+=== RUN   TestReadOnlyDiscovery
+--- PASS: TestReadOnlyDiscovery (0.02s)
+=== RUN   TestRejectHTTP
+--- PASS: TestRejectHTTP (0.00s)
+=== RUN   TestDestinationAllowlistAndRedirect
+--- PASS: TestDestinationAllowlistAndRedirect (0.00s)
+=== RUN   TestSDKEntryAndLifecycle
+--- PASS: TestSDKEntryAndLifecycle (0.00s)
+PASS
+ok  	github.com/ThingsPanel/thingspanel-connector-unifi-network	0.049s
+ok  	github.com/ThingsPanel/thingspanel-connector-unifi-network	1.613s

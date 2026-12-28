@@ -1,0 +1,11 @@
+=== RUN   TestReadOnlyDiscovery
+--- PASS: TestReadOnlyDiscovery (0.01s)
+=== RUN   TestRejectHTTP
+--- PASS: TestRejectHTTP (0.00s)
+=== RUN   TestSDKEntryAndLifecycle
+--- PASS: TestSDKEntryAndLifecycle (0.00s)
+PASS
+ok  	github.com/ThingsPanel/thingspanel-connector-unifi-network	(cached)
+ok  	github.com/ThingsPanel/thingspanel-connector-unifi-network	(cached)
+81941ec015215e5f9d4bd9563083af06edefdbaad9d2317073ccece8d1f18589  /tmp/unifi-network-amd64
+d2277f7f3c564c3d2e57f2fd2c53f3f623a7b12a0105d369ddbe59b8b6eb35d5  /tmp/unifi-network-arm64
