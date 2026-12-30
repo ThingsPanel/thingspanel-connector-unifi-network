@@ -126,3 +126,22 @@ func telemetry(d *remoteDevice) map[string]any {
 	v["observed_at"] = d.UpdatedAt.Format(time.RFC3339Nano)
 	return v
 }
+
+// No other vendor state proves the adopted device itself is online. Keep the
+// exact upstream state in telemetry; ThingsPanel status has only 0 and 1.
+func deviceStatus(d *remoteDevice) string {
+	if d != nil {
+		if values, ok := d.Value.(map[string]any); ok && values["state"] == "ONLINE" {
+			return "1"
+		}
+	}
+	return "0"
+}
+
+func loadRemoteDevices(ctx context.Context, cfg map[string]any) ([]remoteDevice, error) {
+	client, err := newServiceClient(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return client.devices(ctx)
+}

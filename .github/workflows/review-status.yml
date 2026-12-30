@@ -1,0 +1,25 @@
+name: UniFi status review (no publication)
+on:
+  push:
+    branches: ['review/unifi-state-20261230']
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  test-review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.12'
+      - run: |
+          go mod verify
+          go test -race -count=1 -v ./...
+          go vet ./...
+          GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o /tmp/unifi-amd64 .
+          GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -o /tmp/unifi-arm64 .
