@@ -62,3 +62,77 @@ jobs:
           go test -count=1 -v ./internal/brokerstate -run '^TestUniFiReviewExplicitStatusVersusTelemetryHeartbeat$' | tee /tmp/projection.log
           grep -q -- '--- PASS: TestUniFiReviewExplicitStatusVersusTelemetryHeartbeat' /tmp/projection.log
           ! grep -q -- '--- SKIP:' /tmp/projection.log
+  native-v149-wire:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: unit-test-only
+          POSTGRES_DB: tp_review
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d tp_review"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ThingsPanel/thingspanel-backend-community
+          ref: 333504939eac3723af937ed5e5171f3ecc3a0dc1
+          path: backend
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.2'
+          cache: false
+      - name: Build official pinned broker ABI
+        run: |
+          set -eux
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libcjson-dev libsqlite3-dev libssl-dev redis-server pkg-config cmake
+          git init /tmp/mosquitto-source
+          git -C /tmp/mosquitto-source fetch --depth 1 https://github.com/eclipse-mosquitto/mosquitto.git 99fa50f30e325609394c324c8ff71cfbbe95d8ab
+          git -C /tmp/mosquitto-source checkout --detach FETCH_HEAD
+          test "$(git -C /tmp/mosquitto-source rev-parse HEAD)" = 99fa50f30e325609394c324c8ff71cfbbe95d8ab
+          cmake -S /tmp/mosquitto-source -B /tmp/mosquitto-build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/tmp/mosquitto -DWITH_DOCS=OFF -DWITH_TESTS=OFF -DWITH_BUNDLED_DEPS=ON -DWITH_TLS=ON -DWITH_TLS_PSK=ON -DWITH_WEBSOCKETS=ON -DWITH_WEBSOCKETS_BUILTIN=ON
+          cmake --build /tmp/mosquitto-build --parallel 4
+          cmake --install /tmp/mosquitto-build
+      - name: Exact connector and real native broker wire
+        env:
+          TEST_BROKER_DATABASE_DSN: 'host=127.0.0.1 port=5432 user=postgres password=unit-test-only dbname=tp_review sslmode=disable'
+          TEST_MQTT_NATIVE_E2E: '1'
+          MOSQUITTO_BIN: '/tmp/mosquitto/sbin/mosquitto'
+          MOSQUITTO_INCLUDE_DIR: '/tmp/mosquitto/include'
+          CJSON_INCLUDE_DIR: '/usr/include/cjson'
+          REDIS_SERVER: '/usr/bin/redis-server'
+          LD_LIBRARY_PATH: '/tmp/mosquitto/lib'
+          UNIFI_REVIEW_BIN: '/tmp/unifi-wire.test'
+        run: |
+          set -eo pipefail
+          cp review/native_wire_test.go.in native_wire_review_test.go
+          go test -c -o "$UNIFI_REVIEW_BIN" .
+          cp review/backend_wire_test.go.in backend/internal/app/unifi_review_wire_test.go
+          cd backend
+          test "$(git rev-parse HEAD)" = 333504939eac3723af937ed5e5171f3ecc3a0dc1
+          # Only a synthetic fixture copy is changed. Existing production runtime
+          # source, migrations, owner, driver, broker and storage stay exact.
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('internal/app/broker_command_plans_native_test.go')
+          s=p.read_text()
+          assert s.count('seedNativeE2EPluginData(t, db)')==1
+          s=s.replace('seedNativeE2EPluginData(t, db)','seedNativeE2EPluginData(t, db)\n\tseedUniFiReview(t, db)')
+          marker='\tdevice := connectNativeE2EDevice(t, ctx, brokerAddr)'
+          assert s.count(marker)==1
+          s=s.replace(marker,'\tif os.Getenv("UNIFI_REVIEW_BIN") != "" { runUniFiReview(t, ctx, db, brokerAddr); return }\n'+marker)
+          p.write_text(s)
+          PY
+          go test -count=1 -v ./internal/app -run '^TestPlannedCommandNativeMosquittoPostgresE2E$' | tee /tmp/native-wire.log
+          grep -q 'actual UniFi TLS fixture→Paho/Mosquitto→PostgreSQL phase=2 device=uni-review-b state=FUTURE_STATE badge=0' /tmp/native-wire.log
+          grep -q -- '--- PASS: TestPlannedCommandNativeMosquittoPostgresE2E' /tmp/native-wire.log
+          ! grep -q -- '--- SKIP:' /tmp/native-wire.log

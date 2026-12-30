@@ -1,0 +1,83 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	sdk "github.com/thingspanel/device-connector-sdk-go"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+)
+
+func TestReviewNativeWire(t *testing.T) {
+	const site = "00000000-0000-0000-0000-000000000001"
+	const a = "00000000-0000-0000-0000-000000000002"
+	const b = "00000000-0000-0000-0000-000000000003"
+	broker, dir := os.Getenv("UNIFI_REVIEW_BROKER"), os.Getenv("UNIFI_REVIEW_DIR")
+	if broker == "" || dir == "" {
+		t.Fatal("isolated test inputs missing")
+	}
+	var mu sync.Mutex
+	states := []string{"ONLINE", "OFFLINE"}
+	s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "GET" || r.Header.Get("X-API-Key") != "fixture" {
+			t.Error("fixture rejected method/key")
+			w.WriteHeader(403)
+			return
+		}
+		var rows []record
+		mu.Lock()
+		defer mu.Unlock()
+		switch r.URL.Path {
+		case "/proxy/network/integration/v1/sites":
+			rows = []record{{ID: site, Name: "site"}}
+		case "/proxy/network/integration/v1/sites/" + site + "/devices":
+			rows = []record{{ID: a, State: states[0]}, {ID: b, State: states[1]}}
+		default:
+			w.WriteHeader(404)
+			return
+		}
+		json.NewEncoder(w).Encode(page{Count: len(rows), Total: len(rows), Data: rows})
+	}))
+	defer s.Close()
+	u, _ := url.Parse(s.URL)
+	h := newHandler(sdk.ConnectorInfo{MQTTBroker: broker})
+	h.loadDevices = func(ctx context.Context, cfg map[string]any) ([]remoteDevice, error) {
+		c := serviceClient{u, "fixture", s.Client()}
+		return c.devices(ctx)
+	}
+	ctx := context.Background()
+	for i, id := range []string{a, b} {
+		n := []string{"uni-review-a", "uni-review-b"}[i]
+		token := "voucher-" + n
+		if e := h.OnDeviceAdd(ctx, sdk.DeviceAddRequest{DeviceID: n, AccessToken: token, DeviceConfig: map[string]any{"remote_id": stable(u.String() + "|" + site + "|" + id)}}); e != nil {
+			t.Fatal(e)
+		}
+		defer h.OnDeviceDelete(ctx, sdk.DeviceDeleteRequest{DeviceID: n})
+	}
+	for i, next := range [][]string{{"ONLINE", "OFFLINE"}, {"OFFLINE", "ONLINE"}, {"UPDATING", "FUTURE_STATE"}} {
+		mu.Lock()
+		states = next
+		mu.Unlock()
+		h.publishTelemetry(ctx)
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("phase-%d", i)), []byte("ready"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		until := time.Now().Add(30 * time.Second)
+		for {
+			if _, e := os.Stat(filepath.Join(dir, fmt.Sprintf("ack-%d", i))); e == nil {
+				break
+			}
+			if time.Now().After(until) {
+				t.Fatal("backend did not confirm phase", i)
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+}
