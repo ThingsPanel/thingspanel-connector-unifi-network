@@ -132,6 +132,16 @@ jobs:
           fixture.write_text(original.replace(marker,'"022_native_runtime_configuration.sql", "023_automation_effect_dispatch_index.sql", "024_broker_children_lookup.sql", "025_telemetry_pipeline.sql", "026_telemetry_fanout.sql", "027_health_backlog.sql"'))
           p=Path('internal/app/broker_command_plans_native_test.go')
           s=p.read_text()
+          # The command-plan fixture's backend producer scope includes a
+          # plugin target requiring a pre-existing active binding. That
+          # fixture authenticates before admitting its device, so stock owner
+          # correctly refuses (CONNACK 5). This telemetry-only test requires
+          # no backend command publish permissions: use the exact existing
+          # subscribe filters and remove only that unused publish grant.
+          start=s.index('Policy:        bc.Policy{Publish: []string{',s.index('Username: "mqtt-e2e-service"'))
+          end=s.index('Subscribe: []string{bc.IngressPrefix',start)
+          assert 'nativeE2EPluginNumber' in s[start:end]
+          s=s[:start]+'Policy:        bc.Policy{'+s[end:]
           assert s.count('seedNativeE2EPluginData(t, db)')==1
           s=s.replace('seedNativeE2EPluginData(t, db)','seedNativeE2EPluginData(t, db)\n\tseedUniFiReview(t, db)')
           marker='\tdevice := connectNativeE2EDevice(t, ctx, brokerAddr)'
