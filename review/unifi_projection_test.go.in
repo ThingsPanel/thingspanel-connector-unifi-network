@@ -1,0 +1,80 @@
+// Review-only fixture copied into exact ThingsPanel v1.4.9 internal/brokerstate.
+// It calls the released state owner and real PostgreSQL, not a fake badge.
+package brokerstate
+
+import (
+	"context"
+	"project/internal/model"
+	"testing"
+	"time"
+)
+
+func TestUniFiReviewExplicitStatusVersusTelemetryHeartbeat(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name             string
+		hb, timeout      int
+		wantOfflineBadge bool
+	}{
+		{"explicit-status-both-zero", 0, 0, true},
+		{"heartbeat-mode", 30, 0, false},
+		{"timeout-mode", 0, 30, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := activityStore(t)
+			if err := s.db.Exec(`INSERT INTO broker_transport_bindings VALUES('ta','db','c',1,'active'); INSERT INTO devices(id,tenant_id,is_enabled,activate_flag,device_number,voucher,is_online) VALUES('db','ta','enabled','active','n-db','{}',0)`).Error; err != nil {
+				t.Fatal(err)
+			}
+			if tc.hb != 0 || tc.timeout != 0 {
+				configureActivity(t, s, "da", "ta", tc.hb, tc.timeout)
+				configureActivity(t, s, "db", "ta", tc.hb, tc.timeout)
+			}
+			for i, values := range [][]bool{{true, false}, {false, true}, {false, false}} {
+				for j, id := range []string{"da", "db"} {
+					// A healthy controller supplies telemetry for BOTH endpoints,
+					// regardless of whether the individual device is online.
+					setActivity(t, s, "ta", id, id, "c", 1, time.Now().UTC())
+					o := observation("uni-"+id, uint64(i+1), values[j])
+					o.Principal.DeviceID = id
+					d, e := s.Apply(ctx, o)
+					if e != nil {
+						t.Fatal(e)
+					}
+					desired := "offline"
+					if values[j] {
+						desired = "online"
+					}
+					if d.Status != desired {
+						t.Fatalf("state owner observation %s=%+v, want %s", id, d, desired)
+					}
+					projected, e := s.ProjectCurrent(ctx, "ta", id)
+					if e != nil {
+						t.Fatal(e)
+					}
+					wantBadge := int16(1)
+					if !values[j] && tc.wantOfflineBadge {
+						wantBadge = 0
+					}
+					var row model.Device
+					if e = s.db.Where("tenant_id=? AND id=?", "ta", id).Take(&row).Error; e != nil {
+						t.Fatal(e)
+					}
+					if row.IsOnline != wantBadge || projected.Device.IsOnline != wantBadge {
+						t.Fatalf("phase=%d device=%s raw=%t projected=%+v pg=%d want=%d", i, id, values[j], projected, row.IsOnline, wantBadge)
+					}
+					t.Logf("phase=%d device=%s actual observation=%s PG badge=%d", i, id, desired, row.IsOnline)
+				}
+			}
+			if tc.wantOfflineBadge {
+				// Absent live messages, old vendor-online data is not fabricated.
+				// Both end offline after explicit observations; no rebinding.
+				for _, id := range []string{"da", "db"} {
+					d, e := s.ProjectCurrent(ctx, "ta", id)
+					if e != nil || d.Device.IsOnline != 0 {
+						t.Fatalf("offline recheck %s %+v %v", id, d, e)
+					}
+				}
+			}
+		})
+	}
+}

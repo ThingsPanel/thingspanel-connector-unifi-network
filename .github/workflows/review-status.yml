@@ -23,3 +23,42 @@ jobs:
           go vet ./...
           GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o /tmp/unifi-amd64 .
           GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -o /tmp/unifi-arm64 .
+  exact-v149-projection:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: unit-test-only
+          POSTGRES_DB: tp_review
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d tp_review"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ThingsPanel/thingspanel-backend-community
+          ref: 333504939eac3723af937ed5e5171f3ecc3a0dc1
+          path: backend
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.12'
+          cache: false
+      - name: State owner, actual PostgreSQL projection on exact released source
+        env:
+          TEST_BROKER_DATABASE_DSN: 'host=127.0.0.1 port=5432 user=postgres password=unit-test-only dbname=tp_review sslmode=disable'
+        run: |
+          set -eo pipefail
+          cp review/unifi_projection_test.go.in backend/internal/brokerstate/unifi_review_projection_test.go
+          cd backend
+          test "$(git rev-parse HEAD)" = 333504939eac3723af937ed5e5171f3ecc3a0dc1
+          go test -count=1 -v ./internal/brokerstate -run '^TestUniFiReviewExplicitStatusVersusTelemetryHeartbeat$' | tee /tmp/projection.log
+          grep -q -- '--- PASS: TestUniFiReviewExplicitStatusVersusTelemetryHeartbeat' /tmp/projection.log
+          ! grep -q -- '--- SKIP:' /tmp/projection.log
