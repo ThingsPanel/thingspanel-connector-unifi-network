@@ -1,0 +1,89 @@
+package app
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"gorm.io/gorm"
+	"project/internal/model"
+	"project/internal/storage"
+)
+
+func seedUniFiReview(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	now := time.Now().UTC()
+	config := "{\"sub_topic_prefix\":\"plugin/unifi-network/\"}"
+	plugin := model.ServicePlugin{ID: "uni-review-plugin", Name: "UniFi fixture", ServiceIdentifier: "unifi-network", ServiceType: 2, ServiceConfig: &config, CreateAt: now, UpdateAt: now}
+	if e := db.Create(&plugin).Error; e != nil {
+		t.Fatal(e)
+	}
+	access := model.ServiceAccess{ID: "uni-review-access", Name: "fixture", ServicePluginID: plugin.ID, Voucher: "{}", TenantID: nativeE2ETenant, CreateAt: now, UpdateAt: now}
+	if e := db.Create(&access).Error; e != nil {
+		t.Fatal(e)
+	}
+	other := "{\"heartbeat\":0,\"online_timeout\":0}"
+	dc := model.DeviceConfig{ID: "uni-review-config", Name: "explicit status", TenantID: nativeE2ETenant, DeviceType: "1", OtherConfig: &other, CreatedAt: now, UpdatedAt: now}
+	if e := db.Create(&dc).Error; e != nil {
+		t.Fatal(e)
+	}
+	way := "B"
+	for _, id := range []string{"uni-review-a", "uni-review-b"} {
+		d := model.Device{ID: id, TenantID: nativeE2ETenant, DeviceNumber: "number-" + id, Voucher: fmt.Sprintf("{\"username\":%q}", "voucher-"+id), IsEnabled: "enabled", ActivateFlag: "active", AccessWay: &way, ServiceAccessID: &access.ID, DeviceConfigID: &dc.ID}
+		if e := db.Create(&d).Error; e != nil {
+			t.Fatal(e)
+		}
+	}
+}
+
+func runUniFiReview(t *testing.T, ctx context.Context, db *gorm.DB, broker string) {
+	t.Helper()
+	dir := t.TempDir()
+	bin := os.Getenv("UNIFI_REVIEW_BIN")
+	if bin == "" {
+		t.Fatal("missing actual connector test binary")
+	}
+	childCtx, cancel := context.WithTimeout(ctx, 120*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(childCtx, bin, "-test.run=^TestReviewNativeWire$", "-test.v")
+	cmd.Env = append(os.Environ(), "UNIFI_REVIEW_BROKER="+broker, "UNIFI_REVIEW_DIR="+dir)
+	var out strings.Builder
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	if e := cmd.Start(); e != nil {
+		t.Fatal(e)
+	}
+	defer func() {
+		cancel()
+		if cmd.ProcessState == nil {
+			_ = cmd.Wait()
+		}
+		t.Log(out.String())
+	}()
+	for i, states := range [][]string{{"ONLINE", "OFFLINE"}, {"OFFLINE", "ONLINE"}, {"UPDATING", "FUTURE_STATE"}} {
+		waitNativeE2E(t, 20*time.Second, "connector sent phase", func() bool { _, e := os.Stat(filepath.Join(dir, fmt.Sprintf("phase-%d", i))); return e == nil })
+		for j, id := range []string{"uni-review-a", "uni-review-b"} {
+			want := int16(0)
+			if states[j] == "ONLINE" {
+				want = 1
+			}
+			waitNativeE2E(t, 15*time.Second, fmt.Sprintf("phase %d device %s raw state %s and badge %d", i, id, states[j], want), func() bool {
+				var v storage.TelemetryCurrentData
+				var d model.Device
+				return db.Where("tenant_id=? AND device_id=? AND key='state'", nativeE2ETenant, id).Take(&v).Error == nil && v.StringV != nil && *v.StringV == states[j] && db.Where("tenant_id=? AND id=?", nativeE2ETenant, id).Take(&d).Error == nil && d.IsOnline == want
+			})
+			t.Logf("actual UniFi TLS fixture→Paho/Mosquitto→PostgreSQL phase=%d device=%s state=%s badge=%d", i, id, states[j], want)
+		}
+		if e := os.WriteFile(filepath.Join(dir, fmt.Sprintf("ack-%d", i)), []byte("ok"), 0600); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if e := cmd.Wait(); e != nil {
+		t.Fatalf("connector failed: %v %s", e, out.String())
+	}
+}

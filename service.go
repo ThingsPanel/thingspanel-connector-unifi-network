@@ -23,16 +23,17 @@ type remoteDevice struct {
 }
 
 type handler struct {
-	info      sdk.ConnectorInfo
-	mu        sync.RWMutex
-	bound     map[string]map[string]any // platform device ID -> merged service and device config
-	tokens    map[string]string
-	clients   map[string]mqtt.Client
-	reconcile chan struct{}
+	info        sdk.ConnectorInfo
+	mu          sync.RWMutex
+	bound       map[string]map[string]any // platform device ID -> merged service and device config
+	tokens      map[string]string
+	clients     map[string]mqtt.Client
+	reconcile   chan struct{}
+	loadDevices func(context.Context, map[string]any) ([]remoteDevice, error)
 }
 
 func newHandler(info sdk.ConnectorInfo) *handler {
-	return &handler{info: info, bound: map[string]map[string]any{}, tokens: map[string]string{}, clients: map[string]mqtt.Client{}, reconcile: make(chan struct{}, 1)}
+	return &handler{info: info, bound: map[string]map[string]any{}, tokens: map[string]string{}, clients: map[string]mqtt.Client{}, reconcile: make(chan struct{}, 1), loadDevices: loadRemoteDevices}
 }
 
 func (h *handler) FormConfig(context.Context) (sdk.FormConfig, error) {
@@ -190,12 +191,7 @@ func (h *handler) publishTelemetry(ctx context.Context) {
 	}
 	configs, tokens := h.snapshot()
 	for deviceID, cfg := range configs {
-		client, err := newServiceClient(cfg)
-		if err != nil {
-			h.offline(deviceID, tokens[deviceID], cfg)
-			continue
-		}
-		devices, err := client.devices(ctx)
+		devices, err := h.loadDevices(ctx, cfg)
 		if err != nil {
 			h.offline(deviceID, tokens[deviceID], cfg)
 			continue
@@ -237,7 +233,7 @@ func (h *handler) publishTelemetry(ctx context.Context) {
 			h.mu.RUnlock()
 			continue
 		}
-		st := m.Publish("devices/status/"+deviceID, 0, false, []byte("1"))
+		st := m.Publish("devices/status/"+deviceID, 1, false, []byte(deviceStatus(found)))
 		st.WaitTimeout(5 * time.Second)
 		h.mu.RUnlock()
 	}
@@ -276,5 +272,5 @@ func (h *handler) offline(id, token string, cfg map[string]any) {
 	if h.tokens[id] != token || !sameConfig(h.bound[id], cfg) {
 		return
 	}
-	m.Publish("devices/status/"+id, 0, false, []byte("0")).WaitTimeout(3 * time.Second)
+	m.Publish("devices/status/"+id, 1, false, []byte("0")).WaitTimeout(3 * time.Second)
 }
