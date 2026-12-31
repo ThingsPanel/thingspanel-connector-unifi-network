@@ -4,9 +4,9 @@ metadata:
   name: unifi-network
   displayName: "unifi-network"
   connectorKey: unifi-network
-  version: "1.0.0"
+  version: "1.0.1"
 spec:
-  image: ghcr.io/thingspanel/thingspanel-connector-unifi-network:v1.0.0
+  image: ghcr.io/thingspanel/thingspanel-connector-unifi-network:v1.0.1
   httpPort: 9001
   healthCheckPath: /health
   mqttTopicPrefix: "plugin/unifi-network/"
@@ -15,6 +15,7 @@ spec:
   additionalInfo:
     integration_kind: service_access
   envVars:
+    DEVICE_ALLOWED_CIDRS: ""
     LOG_LEVEL: "info"
     SERVICE_SYNC_INTERVAL: "60s"
   resources:
